@@ -393,7 +393,7 @@ class EngineAdapterTests(unittest.TestCase):
                 sys.modules[key] = old
             _engine._LOADED = False
 
-    def test_evict_pops_the_reapx_exclusive_top_levels(self):
+    def test_evict_pops_the_plugin_exclusive_top_levels(self):
         from magpie_under_test import _engine
         for name in _engine.ENGINE_TOP_LEVEL:
             sys.modules[name] = types.ModuleType(name)

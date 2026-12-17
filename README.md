@@ -7,16 +7,9 @@ Turns your **Instagram saved posts** (and liked posts) into reusable,
 ready-to-load Hermes skills — locally, with no Instagram/Meta app, no access
 token and no paid API.
 
-**Derived from [reapx](https://github.com/BigBossRabbit/reapx)** (same
-owner). Magpie keeps ReapX's map → categorize → assess → generate
-pipeline and its compliance posture (data-in, zero credentials), and replaces
-the transport and the input layer: an Instagram **saved-items schema** fed by
-Instagram's **"Download your information" JSON export** (`saved_posts.json` —
-both the `string_map_data` and the newer `label_values` shapes), a
-`saved_items.json` array, a text list of post URLs, or inline items collected
-by the agent's own browser tool — plus an Instagram mapper and three content
-domains added to the taxonomy (Food & Cooking, Home & DIY, Creative & Design).
-The X-specific bookmark fetcher is not in this lineage.
+**Magpie** is a standalone plugin: it takes saved-item **data** (Instagram's `saved_posts.json` export, a `saved_items.json` array, a text list of post URLs, or inline items collected by the agent's own browser tool),
+maps each item into a skill identity, categorizes it into 15 domains, runs a
+two-track assessment, and generates ready-to-load skills.
 
 ```
 saved posts in → map → categorize → two-track assess → generate →
