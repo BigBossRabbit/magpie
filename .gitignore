@@ -1,0 +1,28 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyc
+venv/
+.venv/
+*.egg-info/
+
+# Generated data (imports, mapped output, ledgers — never commit)
+data/*.json
+logs/*.log
+!logs/.gitkeep
+generated_skills/
+
+# Runtime state
+.last_sync_ts
+
+# Editor
+.vscode/
+.idea/
+._*
+.last_sync*
+data/
+logs/
+generated_skills/

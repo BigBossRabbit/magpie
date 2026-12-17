@@ -1,0 +1,7 @@
+# Bowerbird runtime dependencies.
+#
+# The plugin path (Hermes) needs exactly ONE of these: jinja2
+# (plugin.yaml's python_dependencies lists that subset). The rest is for the
+# standalone engine CLI (tests, make targets).
+jinja2>=3.0.0
+PyYAML>=6.0

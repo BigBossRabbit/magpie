@@ -1,0 +1,150 @@
+"""Magpie — the Instagram saved posts → Hermes skills plugin (root package).
+
+``register(ctx)`` is the whole plugin surface Hermes loads (A.2.4). Its
+contract, proven by the mission-C probe (the build probe) and enforced by
+``hermes plugins validate`` (the recording-stub probe) and ``doctor`` (the
+network-blocked runtime):
+
+  * touches ONLY ``ctx.get_config`` / ``ctx.register_*`` / ``ctx.on_unload``;
+    NEVER ``ctx.llm`` / ``ctx.state`` / ``ctx.manifest`` (the validate
+    probe's recording stub raises AttributeError for that surface — the llm
+    facade is reached lazily, inside tool handlers, through the context
+    captured here);
+  * no engine import at register time (the engine is imported through
+    ``_engine`` lazily, at first tool call) — registration stays cheap, so
+    the 10s load deadline and the install scanner never see a pipeline;
+  * no network, no subprocess, no browser, no writes outside
+    ``plugin_data_dir`` — nothing here can hang an unattended start (R12);
+  * every optional step (aux task, startup skill scan, blueprint, on_unload)
+    is individually guarded — a failure degrades one feature (logged), never
+    the load;
+  * THE PROBE ANSWER (A.7.4): handler-time ``ctx.register_skill`` IS
+    accepted and the skill is live in the same session
+    (``skill_view("magpie:<name>")`` resolves it through the real agent path)
+    — the pipeline calls it through ``runtime.get_ctx()``. The
+    register()-time ``skills_out.register_all()`` scan of the plugin_db
+    registry remains the guaranteed next-session form.
+
+INPUT ONLY, LOCAL ONLY. The plugin never reads a browser profile or any
+credential store: Instagram saved posts arrive as a file the user points at (a
+platform export or a saved_items JSON) or as inline items the AGENT
+collected through the host's own browser tool. The plugin imports no
+network client and starts no subprocess — every stage is local file
+processing.
+
+One tree, two shapes (A.12): the same engine also runs from the repo as a
+plain CLI (``python3 scripts/<stage>.py --data-dir <dir>``) with no Hermes
+required.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import runtime, schemas
+
+# Toolset.
+TOOLSET = "magpie"
+
+
+def register(ctx) -> None:
+    """The plugin's whole registration surface (see the module docstring)."""
+    # 0. the captured context: handler-time ctx.register_skill (A.7.4 probe
+    #    WORLD A) + settings reads run through it. Set FIRST.
+    runtime.set_ctx(ctx)
+    log = runtime.log
+
+    # 1. our own auxiliary LLM task (zero consent: a plugin may only use a
+    #    task it registered itself; operators pin it under
+    #    auxiliary.magpie_enricher — it follows the compression slot until
+    #    they do). KEY MUST BE ALNUM+UNDERSCORE (a hyphen raises ValueError
+    #    and fails the whole load).
+    try:
+        ctx.register_auxiliary_task(
+            runtime.AUX_TASK,
+            display_name="Magpie Enricher",
+            description="Map/categorize/assess enrichment for the Magpie "
+                        "import (saved item text → skill metadata). Follows "
+                        "your active model until you pin one.",
+            inherit_from="compression",
+            defaults={"timeout": 60},
+        )
+    except Exception:  # a failed aux task degrades llm enrichment to rules
+        log.warning("magpie: register_auxiliary_task(%r) failed",
+                    runtime.AUX_TASK, exc_info=True)
+
+    # 2. the three tools (A.3). Registered set == declared set ==
+    #    provides_tools (R06).
+    from . import tools
+
+    ctx.register_tool(
+        name="magpie_import", toolset=TOOLSET, schema=schemas.IMPORT,
+        handler=tools.import_,
+    )
+    ctx.register_tool(
+        name="magpie_status", toolset=TOOLSET, schema=schemas.STATUS,
+        handler=tools.status,
+    )
+    ctx.register_tool(
+        name="magpie_review", toolset=TOOLSET, schema=schemas.REVIEW,
+        handler=tools.review,
+    )
+
+    # 3. generated-skills registration (A.7): the startup scan of the
+    #    plugin_db registry — THE GUARANTEED FORM (probe run 1 P5 + run 2:
+    #    a fresh process re-registers everything generated before it). The
+    #    registry, never a walk of the data dir, is the index.
+    try:
+        from . import skills_out
+        n = skills_out.register_all(ctx)
+        log.info("magpie: %d generated skill(s) registered "
+                 "(startup registry scan)", n)
+    except Exception:
+        log.warning("magpie: startup skills scan failed", exc_info=True)
+
+    # 4. the one bundled static skill (A.7.5): the agent always has
+    #    magpie:index from install.
+    bundled = Path(__file__).resolve().parent / "skills"
+    try:
+        for child in sorted(bundled.iterdir()) if bundled.is_dir() else []:
+            if (child / "SKILL.md").is_file():
+                try:
+                    ctx.register_skill(child.name, child / "SKILL.md",
+                                       "Magpie index: what the plugin "
+                                       "generated + how to open it")
+                except Exception:
+                    log.warning("magpie: bundled skill %r failed", child.name,
+                                exc_info=True)
+    except Exception:
+        log.warning("magpie: bundled skills scan failed", exc_info=True)
+
+    # 5. the engine-module eviction: the plugin layer imports the engine
+    #    under its own namespace (the loader evicts that on reload), but the
+    #    map stage flat-imports magpie_paths at top level (its own
+    #    standalone-era idiom) — on_unload removes it so a re-load always
+    #    runs fresh engine code.
+    try:
+        ctx.on_unload(runtime.run_unload)
+    except Exception:
+        log.warning("magpie: on_unload registration failed", exc_info=True)
+
+    # 6. the cron-surface replacement for the optional automation blueprint (A.10 gap 8):
+    #    an Automation Blueprint (keys namespaced magpie:harvest; the
+    #    operator must explicitly schedule it; jobs outlive the plugin; no
+    #    manifest capability needed). The prompt is non-interactive by
+    #    design (R12) and reads the import_dir file, so a cron run needs no
+    #    browser and no conversation.
+    try:
+        ctx.register_automation_blueprint(
+            "import", title="Magpie import", category="skills",
+            description="Every 3 days: import new Instagram saved posts (the file in "
+                        "the import_dir setting), assess them, generate "
+                        "skills. Non-interactive; fails clean.",
+            schedule_template="0 6 */3 * *",
+            prompt_template="Run magpie_import with no arguments (it reads "
+                            "the configured import_dir file), then "
+                            "summarize what was new. Do not ask questions; "
+                            "if the import errors, report the error only.",
+        )
+    except Exception:
+        log.warning("magpie: automation blueprint registration failed",
+                    exc_info=True)

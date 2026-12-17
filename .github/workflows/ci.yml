@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # Unit tests — OS-portable, no network, no Hermes required.
+  unit-tests:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run paths-seam unit tests
+        run: python3 tests/test_paths.py
+
+      - name: Run input-layer unit tests
+        run: python3 tests/test_instagram_export_import.py
+
+      - name: Run the register-contract unit tests
+        run: python3 tests/test_plugin_surface.py
+
+      - name: Run the llm-fallback unit tests
+        run: python3 tests/test_llm_fallback.py
+
+      - name: Run the settings unit tests
+        run: python3 tests/test_settings.py
+
+      - name: Run the ledger tests
+        run: python3 tests/test_ledger.py
+
+      - name: Run the forbidden-strings gate
+        run: python3 tests/test_grep_gate.py
+
+  # The plugin admission gates (the catalog CI runs the same checks; this
+  # job keeps the tree honest between catalog runs): the `hermes plugins
+  # validate` checks + the doctor's isolated load.
+  plugins-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install hermes-agent
+        run: pip install hermes-agent
+
+      - name: Validate the plugin (the admission checks)
+        run: hermes plugins validate .
+
+      - name: Doctor (the isolated load)
+        run: hermes plugins doctor .
