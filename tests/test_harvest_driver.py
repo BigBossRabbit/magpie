@@ -247,6 +247,31 @@ class HarvestDriverTests(unittest.TestCase):
         gen = data / "generated_skills"
         if gen.exists():  # no generation
             self.assertEqual(list(gen.glob("*/*/SKILL.md")), [])
+        # Retained, exactly: new_items.json + the run-state summary
+        self.assertTrue((data / "new_items.json").exists())
+        self.assertTrue((data / "run_state.json").exists())
+        items = (json.loads((data / "new_items.json").read_text()))
+        self.assertIsInstance(items, list)
+        self.assertEqual(len(items), len(self.fixture))
+
+    def test_dry_run_discloses_exactly_what_reached_the_model(self):
+        """The note states, per stage, what the model receives, and the
+        retention claim matches what is actually on disk."""
+        from magpie_under_test import harvest as h
+        ctx = RecordingCtx(settings={"enrich": "llm",
+                                     "register_generated_skills": True})
+        self.plugin.runtime.set_ctx(ctx)
+        result = h.run({"items": self.fixture, "dry_run": True})
+        self.assertTrue(result.get("ok"), result)
+        note = result["note"]
+        self.assertIn("map", note)
+        self.assertIn("mapped text", note)
+        self.assertIn("600", note)
+        self.assertIn("llm_max_items", note)
+        data = self.home / "plugin-data" / "magpie"
+        self.assertTrue((data / "new_items.json").exists())
+        self.assertTrue((data / "run_state.json").exists())
+        self.assertFalse((data / "ledger.json").exists())
 
     def test_missing_input_is_a_clean_error(self):
         """No path, no items, no import_dir = import_invalid (a clean

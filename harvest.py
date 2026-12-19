@@ -574,13 +574,25 @@ def _run(args: dict) -> dict:
             _record(p, ok=True)
             return p.result
 
-        # dry run: input + diff (+ enrich) only
+        # dry run: input + diff + the MAP stage only. What reaches the
+        # model (enrich=llm): each new item's {id, mapped text (<=600
+        # chars)}, up to llm_max_items items, in batches of 10. What is
+        # RETAINED: new_items.json (the import metadata + any applied map
+        # overrides) and the run-state summary (counts only). The ledger
+        # is NOT updated; no review rows, no registry rows, no skill files.
         if p.dry_run:
             llm_map, map_stats = p.enrich_and_resolve(new)
             p.result["dry_run"] = True
-            p.result["note"] = ("Dry run: loaded + diffed + enriched only; "
-                                "no generation, no ledger update, nothing "
-                                "registered.")
+            model_note = (
+                "With enrich=llm the map stage sent each item's mapped text "
+                "(<=600 chars) + id to the host LLM (<=llm_max_items "
+                "items)." if p.enrich == "llm" else
+                "With enrich=rules nothing reached the model.")
+            p.result["note"] = (
+                "Dry run: loaded + diffed + map-enriched only. Retained: "
+                "new_items.json + the run-state summary. No generation, no "
+                "ledger update, no review rows, nothing registered. "
+                + model_note)
             _record(p, ok=True)
             return p.result
 

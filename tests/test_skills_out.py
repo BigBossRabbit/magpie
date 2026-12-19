@@ -300,7 +300,7 @@ class SkillsOutTests(unittest.TestCase):
 
     # ── register_all (the startup scan) ──────────────────────────────────
     def test_register_all_the_registry_is_the_index(self):
-        ctx = RecordingCtx()
+        ctx = RecordingCtx(settings={"register_generated_skills": True})
         # in the registry, file on disk → registered:
         self._gen_file("ai-ml", "good-skill")
         # in the registry, file MISSING (drifted) → not registered:
@@ -330,6 +330,82 @@ class SkillsOutTests(unittest.TestCase):
         self.assertEqual(n, 1)  # good-skill only
         self.assertEqual([name for name, _ in ctx.registered],
                          ["good-skill"])
+
+    # ── the SKILL.md-path fix + the registration-setting gate ────────────
+    def test_registry_stores_the_actual_skill_md_path(self):
+        """Fix: write_and_register records the FILE path
+        (category/skill/SKILL.md), not its directory — register_all must
+        be able to open it on reload."""
+        ctx = RecordingCtx(settings={"register_generated_skills": True})
+        self._gen_file("ai-ml", "path-check")
+        self.so.write_and_register(
+            ctx=ctx, items=[self._item("1", "path-check")],
+            categories={"saved:1": "ai-ml"},
+            assess_data={"_by_key": {}}, llm_map={}, llm_cat={},
+            llm_assess={}, gen_stats={"skills_generated": 1},
+            register_skills=True)
+        db = self.so._db()
+        rows = db.execute("SELECT rel_path FROM skills "
+                          "WHERE skill_name = 'path-check'").fetchall()
+        db.close()
+        self.assertEqual(rows, [("ai-ml/path-check/SKILL.md",)])
+
+    def test_register_all_re_registers_after_reload(self):
+        """THE GUARANTEED FORM, with the fix: a fresh process (a second
+        register_all call) re-registers what write_and_register recorded —
+        the stored path opens as a file, and the registered path IS the
+        SKILL.md."""
+        ctx1 = RecordingCtx(settings={"register_generated_skills": True})
+        self._gen_file("ai-ml", "reload-me")
+        self.so.write_and_register(
+            ctx=ctx1, items=[self._item("1", "reload-me")],
+            categories={"saved:1": "ai-ml"},
+            assess_data={"_by_key": {}}, llm_map={}, llm_cat={},
+            llm_assess={}, gen_stats={"skills_generated": 1},
+            register_skills=True)
+        ctx2 = RecordingCtx(settings={"register_generated_skills": True})
+        n = self.so.register_all(ctx2)
+        self.assertEqual(n, 1)
+        self.assertEqual([name for name, _ in ctx2.registered],
+                         ["reload-me"])
+        self.assertTrue(ctx2.registered[0][1].endswith("/SKILL.md"))
+
+    def test_register_all_old_directory_rows_still_register(self):
+        """Shim: registry rows written before the SKILL.md-path fix stored
+        the DIRECTORY; register_all must still register them."""
+        ctx = RecordingCtx(settings={"register_generated_skills": True})
+        self._gen_file("ai-ml", "legacy-row")
+        db = self.so._db()
+        self.so._init_db(db)
+        db.execute("INSERT INTO skills (skill_name, source_key, category, "
+                   "first_seen, last_seen, rel_path, frontmatter_name, "
+                   "registered) VALUES ('legacy-row', 'saved:9', 'ai-ml', "
+                   "'t', 't', 'ai-ml/legacy-row', 'legacy-row', 1)")
+        db.commit()
+        db.close()
+        n = self.so.register_all(ctx)
+        self.assertEqual(n, 1)
+        self.assertEqual([name for name, _ in ctx.registered],
+                         ["legacy-row"])
+
+    def test_register_all_respects_the_current_setting(self):
+        """Fix: turning register_generated_skills OFF actually stops
+        re-registration — prior choices stay recorded but gated; switching
+        it back on re-registers them."""
+        self._gen_file("ai-ml", "gated-skill")
+        db = self.so._db()
+        self.so._init_db(db)
+        db.execute("INSERT INTO skills (skill_name, source_key, category, "
+                   "first_seen, last_seen, rel_path, frontmatter_name, "
+                   "registered) VALUES ('gated-skill', 'saved:8', 'ai-ml', "
+                   "'t', 't', 'ai-ml/gated-skill/SKILL.md', 'gated-skill', 1)")
+        db.commit()
+        db.close()
+        off = RecordingCtx(settings={"register_generated_skills": False})
+        self.assertEqual(self.so.register_all(off), 0)
+        self.assertEqual(off.registered, [])
+        on = RecordingCtx(settings={"register_generated_skills": True})
+        self.assertEqual(self.so.register_all(on), 1)
 
     # ── status ────────────────────────────────────────────────────────────
     def test_status_counts_pending_review(self):

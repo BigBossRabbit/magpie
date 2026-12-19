@@ -1,6 +1,6 @@
 # plugin.yaml — Magpie (manifest v2)
 name: magpie
-version: 1.0.0
+version: 1.0.1
 manifest_version: 2
 api_version: 1
 license: MIT

@@ -200,10 +200,26 @@ def register_all(ctx) -> int:
     """The startup scan: register every registry row (the authoritative
     index) whose SKILL.md exists on disk. Orphaned files on disk are
     reported, never registered. THE GUARANTEED FORM (probe run 1 P5 + run 2:
-    a fresh process re-registers everything generated before it)."""
+    a fresh process re-registers everything generated before it).
+
+    The CURRENT ``register_generated_skills`` setting gates this scan:
+    while the setting is off NOTHING re-registers — the prior per-skill
+    choices stay recorded (the ``registered`` column) and take effect
+    again when the setting is switched back on. ``rel_path`` may hold the
+    SKILL.md file path (current) or its directory (rows written before the
+    path fix); both resolve.
+    """
     db = _db()
     _init_db(db)
     root = gen_root()
+    # The CURRENT setting gates the scan. Read it from the ctx this scan
+    # was handed (the same PluginContext the host captured at register()
+    # time — tests pass one directly) so a settings read can never crash
+    # the scan and an unconfigured plugin behaves the same as a missing ctx.
+    try:
+        setting_on = bool(ctx.get_config("register_generated_skills", False))
+    except Exception:
+        setting_on = False
     registered = 0
     orphans = []
     rows = list(db.execute(
@@ -211,10 +227,12 @@ def register_all(ctx) -> int:
         "ORDER BY first_seen, skill_name"))
     for skill_name, source_key, rel_path, want_registered in rows:
         skill_md = root / rel_path
+        if skill_md.is_dir():  # a pre-fix row stored the directory
+            skill_md = skill_md / "SKILL.md"
         if not skill_md.is_file():
             orphans.append(rel_path)
             continue
-        if not want_registered:
+        if not (setting_on and want_registered):
             continue
         try:
             ctx.register_skill(skill_name, skill_md,
@@ -269,12 +287,14 @@ def write_and_register(ctx, items, categories, assess_data, llm_map, llm_cat,
                 continue
             p = Path(category) / safe_skill_name(candidate)
             if (root / p / "SKILL.md").is_file():
-                rel_path = p.as_posix()
+                # The registry stores the ACTUAL SKILL.md path — the file
+                # register_all opens on reload, never its directory.
+                rel_path = (p / "SKILL.md").as_posix()
                 break
         if rel_path is None:
             p = Path(category) / skill_name
             if (root / p / "SKILL.md").is_file():
-                rel_path = p.as_posix()
+                rel_path = (p / "SKILL.md").as_posix()
         generated = rel_path is not None
 
         # ── the review row (the human-in-the-loop surface) ────────────────
