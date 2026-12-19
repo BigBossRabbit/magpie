@@ -255,23 +255,43 @@ class HarvestDriverTests(unittest.TestCase):
         self.assertEqual(len(items), len(self.fixture))
 
     def test_dry_run_discloses_exactly_what_reached_the_model(self):
-        """The note states, per stage, what the model receives, and the
-        retention claim matches what is actually on disk."""
+        """The disclosure law, exact: with enrich=llm a DRY RUN makes
+        exactly ONE model call — the map stage — sending only each item's
+        {id, mapped text (<=600 chars)}. No categorize, no assess. What is
+        retained: new_items.json + the run-state summary."""
         from magpie_under_test import harvest as h
+        llm = FakeLLM(results=[FakeResult(parsed={"items": [
+            {"id": "C0000000001", "name": "sample-item-one",
+             "description": "A sample item.", "topics": ["sample"]},
+            {"id": "C0000000002", "name": "sample-item-two",
+             "description": "Another sample item.", "topics": ["sample"]},
+            {"id": "C0000000003", "name": "sample-item-three",
+             "description": "A third sample item.", "topics": ["sample"]},
+            {"id": "C0000000004", "name": "sample-item-four",
+             "description": "A fourth sample item.", "topics": ["sample"]},
+        ]})])
         ctx = RecordingCtx(settings={"enrich": "llm",
-                                     "register_generated_skills": True})
+                                     "register_generated_skills": True},
+                           llm=llm)
         self.plugin.runtime.set_ctx(ctx)
         result = h.run({"items": self.fixture, "dry_run": True})
         self.assertTrue(result.get("ok"), result)
-        note = result["note"]
-        self.assertIn("map", note)
-        self.assertIn("mapped text", note)
-        self.assertIn("600", note)
-        self.assertIn("llm_max_items", note)
+        self.assertTrue(result["dry_run"])
+        # exactly one model call: the map stage (no categorize, no assess)
+        self.assertEqual(len(llm.calls), 1)
+        sent = json.loads(llm.calls[0]["input"][0]["text"])
+        self.assertEqual(len(sent), 4)
+        for item in sent:
+            self.assertEqual(set(item.keys()), {"id", "text"})
+            self.assertLessEqual(len(item["text"]), 600)
+        # retention: new_items.json + the run-state summary, nothing else
         data = self.home / "plugin-data" / "magpie"
-        self.assertTrue((data / "new_items.json").exists())
-        self.assertTrue((data / "run_state.json").exists())
+        self.assertTrue((data / "new_items.json").is_file())
+        state = json.loads((data / "run_state.json").read_text())
+        self.assertTrue(state["last_run"]["dry_run"])
+        self.assertEqual(ctx.registered, [])
         self.assertFalse((data / "ledger.json").exists())
+        self.assertIn("map stage sent", result["note"])
 
     def test_missing_input_is_a_clean_error(self):
         """No path, no items, no import_dir = import_invalid (a clean
