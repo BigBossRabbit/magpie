@@ -1,6 +1,6 @@
 # plugin.yaml — Magpie (manifest v2)
 name: magpie
-version: 1.0.1
+version: 1.0.2
 manifest_version: 2
 api_version: 1
 license: MIT
@@ -91,4 +91,7 @@ config_schema:
       Register generated skills with the agent (namespaced magpie:<name>,
       loaded with skill_view). Off by default: skill bodies come from other
       people's captions, so they land in magpie_review first. If false,
-      files are still written and reviewable, just not registered.
+      files are still written and reviewable, just not registered —
+      turning the setting on registers every reviewed skill at the next
+      plugin load (and each newly generated skill at the end of its run).
+      Turning it off registers nothing; the settings persist.

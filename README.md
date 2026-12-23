@@ -51,7 +51,7 @@ want rich topics.
 | `enrich` | `llm` | `llm` = map/categorize/assess run through the host LLM (`ctx.llm` — your active provider and model, **host-owned credentials, zero keys in this plugin**) with the deterministic rules engine as the bit-for-bit fallback; `rules` = zero LLM calls. |
 | `llm_max_items` | `50` | Per-run cap on items sent for LLM enrichment (a token-spend guard). `0` disables. |
 | `generate_limit` | `5` | Max skills per category per run. `0` = assess-only. A call may lower it, never raise it. |
-| `register_generated_skills` | `false` | Register generated skills (`magpie:<name>`, loaded with `skill_view`). Off by default — review first, then register. |
+| `register_generated_skills` | `false` | Register generated skills (`magpie:<name>`, loaded with `skill_view`). Off by default — review first, then turn it on; the reviewed skills register at the next plugin load. |
 
 The settings are **the user's**: a tool call cannot change them
 (`runtime.setting()` reads the plugin config only). Per call, the entire
@@ -63,12 +63,12 @@ review.
 
 `register_generated_skills` defaults to **false**: a run writes the skill
 files, lists every one in `magpie_review` with its source item, and
-stops there. Turn the setting on and new skills register namespaced
-(`magpie:<name>`) and load with `skill_view`. A plugin reload
-re-registers everything generated before it from the plugin_db registry.
-The CURRENT setting gates that reload scan: while it is off, a reload
-registers NOTHING — the prior per-skill choices stay recorded and take
-effect again when you switch it back on.
+stops there. Turn the setting on and the reviewed skills register at the
+next plugin load — namespaced (`magpie:<name>`), loadable with
+`skill_view` — and every skill generated while the setting stays on
+registers at the end of its run. The CURRENT setting is the only gate on
+the reload scan: while it is off, a reload registers NOTHING; switch it
+back on and every reviewed skill in the registry registers again.
 
 ### The LLM layer (`ctx.llm`), and when there is no LLM
 
@@ -110,11 +110,17 @@ never a hang.
 >   zero LLM calls.
 >
 >   **Dry runs** (`dry_run: true`) load, diff and run the map stage only,
->   then stop. Retained: `new_items.json` under `plugin-data/magpie/`
->   (your import metadata plus any applied map overrides) and a
->   `run_state.json` summary (counts only). The seen-ledger, the review
->   rows, the registry and the skill files are untouched — no generation,
->   no registration, no ledger update.
+>   then stop. Retained under `plugin-data/magpie/`:
+>
+>   - `saved_items.json` — the full normalized import (title/caption,
+>     author and link for every item), written when the input loads;
+>   - `mapped_items.json` — the mapped copy of that import, written by the
+>     map stage;
+>   - `new_items.json` — the new items, with any applied map overrides;
+>   - `run_state.json` — the run summary (counts only).
+>
+>   The seen-ledger, the review rows, the registry and the skill files are
+>   untouched — no generation, no registration, no ledger update.
 > - **Reads outside the plugin's own data:** one file you point
 >   `magpie_import` at (or `<import_dir>/saved_items.json` when the call
 >   passes no path/items), plus its own `plugin-data/magpie/` store.

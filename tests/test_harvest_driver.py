@@ -247,9 +247,11 @@ class HarvestDriverTests(unittest.TestCase):
         gen = data / "generated_skills"
         if gen.exists():  # no generation
             self.assertEqual(list(gen.glob("*/*/SKILL.md")), [])
-        # Retained, exactly: new_items.json + the run-state summary
-        self.assertTrue((data / "new_items.json").exists())
-        self.assertTrue((data / "run_state.json").exists())
+        # Retained, exactly: the four files the note names —
+        for name in ("saved_items.json", "mapped_items.json",
+                     "new_items.json", "run_state.json"):
+            self.assertTrue((data / name).is_file(), name)
+            self.assertIn(name, result["note"])
         items = (json.loads((data / "new_items.json").read_text()))
         self.assertIsInstance(items, list)
         self.assertEqual(len(items), len(self.fixture))
@@ -284,9 +286,12 @@ class HarvestDriverTests(unittest.TestCase):
         for item in sent:
             self.assertEqual(set(item.keys()), {"id", "text"})
             self.assertLessEqual(len(item["text"]), 600)
-        # retention: new_items.json + the run-state summary, nothing else
+        # retention: all four files named in the note
         data = self.home / "plugin-data" / "magpie"
-        self.assertTrue((data / "new_items.json").is_file())
+        for name in ("saved_items.json", "mapped_items.json",
+                     "new_items.json", "run_state.json"):
+            self.assertTrue((data / name).is_file(), name)
+            self.assertIn(name, result["note"])
         state = json.loads((data / "run_state.json").read_text())
         self.assertTrue(state["last_run"]["dry_run"])
         self.assertEqual(ctx.registered, [])

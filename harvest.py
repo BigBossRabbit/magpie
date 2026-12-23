@@ -163,8 +163,10 @@ NOTE_REGISTERED = ("New skills are registered and loadable now with "
 NOTE_NOT_REGISTERED = ("register_generated_skills=false (the default): the "
                        "skills were written to the plugin data dir and are "
                        "listed by magpie_review, but not registered with the "
-                       "agent. Read them, then turn the setting on to "
-                       "register.")
+                       "agent. Read them, then turn the setting on — the "
+                       "reviewed skills register at the next plugin load "
+                       "(the startup registry scan registers every reviewed "
+                       "skill while the setting is on).")
 
 NOTE_RULES = ("No LLM enrichment was applied (enrich=rules): the "
               "deterministic rules engine ran bit-for-bit.")
@@ -575,11 +577,14 @@ def _run(args: dict) -> dict:
             return p.result
 
         # dry run: input + diff + the MAP stage only. What reaches the
-        # model (enrich=llm): each new item's {id, mapped text (<=600
-        # chars)}, up to llm_max_items items, in batches of 10. What is
-        # RETAINED: new_items.json (the import metadata + any applied map
-        # overrides) and the run-state summary (counts only). The ledger
-        # is NOT updated; no review rows, no registry rows, no skill files.
+        # model (enrich=llm): each new item's mapped text (600-char cap) +
+        # its id, up to llm_max_items items, in batches of 10. What is
+        # RETAINED on disk in the plugin data dir: saved_items.json (the
+        # full normalized import, written by load_input), mapped_items.json
+        # (the mapped copy, written by the map stage), new_items.json (the
+        # new items + any applied map overrides) and run_state.json (the
+        # counts-only run summary). The ledger is NOT updated; no review
+        # rows, no registry rows, no skill files.
         if p.dry_run:
             llm_map, map_stats = p.enrich_and_resolve(new)
             p.result["dry_run"] = True
@@ -589,10 +594,13 @@ def _run(args: dict) -> dict:
                 "items)." if p.enrich == "llm" else
                 "With enrich=rules nothing reached the model.")
             p.result["note"] = (
-                "Dry run: loaded + diffed + map-enriched only. Retained: "
-                "new_items.json + the run-state summary. No generation, no "
-                "ledger update, no review rows, nothing registered. "
-                + model_note)
+                "Dry run: loaded + diffed + map-enriched only. Retained in "
+                "the plugin data dir: saved_items.json (the full normalized "
+                "import), mapped_items.json (the mapped copy), "
+                "new_items.json (the new items + any applied map overrides) "
+                "and run_state.json (the counts-only run summary). No "
+                "generation, no ledger update, no review rows, nothing "
+                "registered. " + model_note)
             _record(p, ok=True)
             return p.result
 

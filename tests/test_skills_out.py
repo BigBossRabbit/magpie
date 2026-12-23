@@ -16,8 +16,9 @@ end-to-end flows; these pin the A.7.2 mechanics):
     handler-time register_skill (the probe's WORLD-A mechanism) +
     ``register_generated_skills: false`` (files + rows, no calls);
   * register_all — the startup scan: the registry (never a walk of the
-    data dir) is the index; registered=0 rows are skipped; orphaned files
-    on disk are not registered;
+    data dir) is the index; the setting is the only gate, so rows
+    written while it was off (registered=0) register once it is on;
+    orphaned files on disk are not registered;
   * status / review_rows — pending_review = the llm_override rows;
     llm_flagged = llm_override (not engine); the filters.
 
@@ -318,7 +319,9 @@ class SkillsOutTests(unittest.TestCase):
                    "first_seen, last_seen, rel_path, frontmatter_name, "
                    "registered) VALUES ('drifted', 'saved:2', 'ai-ml', "
                    "'t', 't', 'ai-ml/DRIFTED/SKILL.md', 'drifted', 1)")
-        # registered=0 → skipped (register_generated_skills=false rows):
+        # registered=0 (written while the setting was off) → it has a
+        # SKILL.md on disk and the setting is ON now, so it registers
+        # too: registered=0 is not an opt-out (review round 3):
         db.execute("INSERT INTO skills (skill_name, source_key, category, "
                    "first_seen, last_seen, rel_path, frontmatter_name, "
                    "registered) VALUES ('muted', 'saved:3', 'ai-ml', "
@@ -327,9 +330,9 @@ class SkillsOutTests(unittest.TestCase):
         db.commit()
         db.close()
         n = self.so.register_all(ctx)
-        self.assertEqual(n, 1)  # good-skill only
-        self.assertEqual([name for name, _ in ctx.registered],
-                         ["good-skill"])
+        self.assertEqual(n, 2)  # good-skill + the reviewed muted row
+        self.assertEqual(sorted(name for name, _ in ctx.registered),
+                         ["good-skill", "muted"])
 
     # ── the SKILL.md-path fix + the registration-setting gate ────────────
     def test_registry_stores_the_actual_skill_md_path(self):
@@ -406,6 +409,142 @@ class SkillsOutTests(unittest.TestCase):
         self.assertEqual(off.registered, [])
         on = RecordingCtx(settings={"register_generated_skills": True})
         self.assertEqual(self.so.register_all(on), 1)
+
+    def test_reviewed_skills_register_when_the_setting_is_turned_on(self):
+        """Review round 3 (the review step must work): a run with
+        register_generated_skills=false writes the files + registry rows
+        (registered=0) and registers nothing; turning the setting on
+        registers those reviewed skills at the next plugin load."""
+        off = RecordingCtx(settings={"register_generated_skills": False})
+        self._gen_file("ai-ml", "review-me")
+        out = self.so.write_and_register(
+            ctx=off, items=[self._item("1", "review-me")],
+            categories={"saved:1": "ai-ml"},
+            assess_data={"_by_key": {}}, llm_map={}, llm_cat={},
+            llm_assess={}, gen_stats={"skills_generated": 1},
+            register_skills=False)
+        self.assertEqual(out["registered"], [])
+        self.assertEqual(off.registered, [])
+
+        # while the setting is still off a load registers nothing:
+        still_off = RecordingCtx(settings={"register_generated_skills": False})
+        self.assertEqual(self.so.register_all(still_off), 0)
+        self.assertEqual(still_off.registered, [])
+
+        # turn the setting on: the reviewed skill registers on the next load
+        on = RecordingCtx(settings={"register_generated_skills": True})
+        self.assertEqual(self.so.register_all(on), 1)
+        self.assertEqual([name for name, _ in on.registered],
+                         ["review-me"])
+        self.assertTrue(on.registered[0][1].endswith("/SKILL.md"))
+        db = self.so._db()
+        rows = db.execute("SELECT registered FROM skills "
+                          "WHERE skill_name = 'review-me'").fetchall()
+        db.close()
+        self.assertEqual(rows, [(1,)])
+
+    def test_setting_off_clears_the_registered_column(self):
+        """The registered column states what the host currently holds:
+        a load with the setting off registers nothing and clears it."""
+        self._gen_file("ai-ml", "was-on")
+        db = self.so._db()
+        self.so._init_db(db)
+        db.execute("INSERT INTO skills (skill_name, source_key, category, "
+                   "first_seen, last_seen, rel_path, frontmatter_name, "
+                   "registered) VALUES ('was-on', 'saved:7', 'ai-ml', "
+                   "'t', 't', 'ai-ml/was-on/SKILL.md', 'was-on', 1)")
+        db.commit()
+        db.close()
+        off = RecordingCtx(settings={"register_generated_skills": False})
+        self.assertEqual(self.so.register_all(off), 0)
+        db = self.so._db()
+        rows = db.execute("SELECT registered FROM skills "
+                          "WHERE skill_name = 'was-on'").fetchall()
+        db.close()
+        self.assertEqual(rows, [(0,)])
+
+    def test_frontmatter_description_decodes_a_tojson_quoted_value(self):
+        """The template writes description/author with | tojson, so a title
+        containing a double quote stays a valid YAML scalar; the reader
+        decodes the JSON string back."""
+        root = self.so.gen_root()
+        folder = root / "ai-ml" / "quoted-title"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "SKILL.md").write_text(
+            '---\nname: quoted-title\n'
+            'description: "A \\"quoted\\" title"\n'
+            'version: 1.0.0\nauthor: "someone"\n---\n', encoding="utf-8")
+        self.assertEqual(
+            self.so._frontmatter_description(folder / "SKILL.md"),
+            'A "quoted" title')
+
+    def test_reviewed_skills_register_when_the_setting_is_turned_on(self):
+        """Review round 3 (the review step must work): a run with
+        register_generated_skills=false writes the files + registry rows
+        (registered=0) and registers nothing; turning the setting on
+        registers those reviewed skills at the next plugin load."""
+        off = RecordingCtx(settings={"register_generated_skills": False})
+        self._gen_file("ai-ml", "review-me")
+        out = self.so.write_and_register(
+            ctx=off, items=[self._item("1", "review-me")],
+            categories={"saved:1": "ai-ml"},
+            assess_data={"_by_key": {}}, llm_map={}, llm_cat={},
+            llm_assess={}, gen_stats={"skills_generated": 1},
+            register_skills=False)
+        self.assertEqual(out["registered"], [])
+        self.assertEqual(off.registered, [])
+
+        # while the setting is still off a load registers nothing:
+        still_off = RecordingCtx(settings={"register_generated_skills": False})
+        self.assertEqual(self.so.register_all(still_off), 0)
+        self.assertEqual(still_off.registered, [])
+
+        # turn the setting on: the reviewed skill registers on the next load
+        on = RecordingCtx(settings={"register_generated_skills": True})
+        self.assertEqual(self.so.register_all(on), 1)
+        self.assertEqual([name for name, _ in on.registered],
+                         ["review-me"])
+        self.assertTrue(on.registered[0][1].endswith("/SKILL.md"))
+        db = self.so._db()
+        rows = db.execute("SELECT registered FROM skills "
+                          "WHERE skill_name = 'review-me'").fetchall()
+        db.close()
+        self.assertEqual(rows, [(1,)])
+
+    def test_setting_off_clears_the_registered_column(self):
+        """The registered column states what the host currently holds:
+        a load with the setting off registers nothing and clears it."""
+        self._gen_file("ai-ml", "was-on")
+        db = self.so._db()
+        self.so._init_db(db)
+        db.execute("INSERT INTO skills (skill_name, source_key, category, "
+                   "first_seen, last_seen, rel_path, frontmatter_name, "
+                   "registered) VALUES ('was-on', 'saved:7', 'ai-ml', "
+                   "'t', 't', 'ai-ml/was-on/SKILL.md', 'was-on', 1)")
+        db.commit()
+        db.close()
+        off = RecordingCtx(settings={"register_generated_skills": False})
+        self.assertEqual(self.so.register_all(off), 0)
+        db = self.so._db()
+        rows = db.execute("SELECT registered FROM skills "
+                          "WHERE skill_name = 'was-on'").fetchall()
+        db.close()
+        self.assertEqual(rows, [(0,)])
+
+    def test_frontmatter_description_decodes_a_tojson_quoted_value(self):
+        """The template writes description/author with | tojson, so a title
+        containing a double quote stays a valid YAML scalar; the reader
+        decodes the JSON string back."""
+        root = self.so.gen_root()
+        folder = root / "ai-ml" / "quoted-title"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "SKILL.md").write_text(
+            '---\nname: quoted-title\n'
+            'description: "A \\"quoted\\" title"\n'
+            'version: 1.0.0\nauthor: "someone"\n---\n', encoding="utf-8")
+        self.assertEqual(
+            self.so._frontmatter_description(folder / "SKILL.md"),
+            'A "quoted" title')
 
     # ── status ────────────────────────────────────────────────────────────
     def test_status_counts_pending_review(self):

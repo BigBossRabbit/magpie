@@ -53,9 +53,9 @@ def get_skill_template(category_key, template_name=None):
     # Ultimate fallback - basic template
     return '''---\
 name: {{ skill_name }}\
-description: "{{ skill_description }}"\
+description: {{ skill_description | tojson }}\
 version: "{{ version }}"\
-author: "{{ author }}"\
+author: {{ author | tojson }}\
 license: "{{ license }}"\
 tags: {{ tags | tojson }}\
 related_skills: {{ related_skills | tojson }}\
